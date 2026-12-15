@@ -8,6 +8,7 @@ import fileRoutes from './fileRoutes.js';
 import settingsRoutes from './settingsRoutes.js';
 import googleWorkspaceRoutes from './googleWorkspaceRoutes.js';
 import workspaceRoutes from './workspaceRoutes.js';
+import messageRoutes from './messageRoutes.js';
 
 const router = Router();
 
@@ -20,5 +21,6 @@ router.use('/files', fileRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/google', googleWorkspaceRoutes);
 router.use('/workspace', workspaceRoutes);
+router.use('/messages', messageRoutes);
 
 export default router;

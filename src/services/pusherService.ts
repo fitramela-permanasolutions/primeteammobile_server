@@ -139,6 +139,8 @@ class PusherService {
       notification_id?: number;
       project_id?: number;
       task_id?: number;
+      thread_id?: number;
+      from_user_id?: number;
       type?: string;
     }
   ): Promise<boolean> {
@@ -146,6 +148,23 @@ class PusherService {
     if (uniqueIds.length === 0) return false;
     const channels = uniqueIds.map((uid) => `user_${uid}_channel`);
     return this.trigger(channels, 'rise-pusher-event', payload);
+  }
+
+  /**
+   * Triggers the exact Pusher channel & event used by PAAS (CodeIgniter 4)
+   * `send_message_via_pusher()` for 1-on-1 direct chat synchronization.
+   */
+  async triggerDirectMessage(
+    toUserId: number,
+    threadId: number,
+    messagePayload: any
+  ): Promise<boolean> {
+    if (!toUserId || !threadId) return false;
+    return this.trigger(
+      `user_${toUserId}_message_id_${threadId}_channel`,
+      'rise-chat-event',
+      { message: messagePayload }
+    );
   }
 
   async triggerProjectChat(projectId: number, message: any): Promise<boolean> {

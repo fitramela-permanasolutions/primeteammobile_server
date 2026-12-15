@@ -100,6 +100,8 @@ export class SettingsService {
       'show_kanban',
       'show_attendance',
       'enable_google_login',
+      'enable_personal_chat',
+      'enable_voice_note',
       'google_oauth_client_id',
       'google_drive_client_id',
     ];
@@ -218,6 +220,8 @@ export class SettingsService {
       show_kanban: map.show_kanban !== '0',
       show_attendance: map.show_attendance !== '0',
       enable_google_login: map.enable_google_login !== '0',
+      enable_personal_chat: map.enable_personal_chat === '1',
+      enable_voice_note: map.enable_voice_note === '1',
       google_oauth_client_id: (
         map.google_oauth_client_id ||
         process.env.GOOGLE_CLIENT_ID ||
@@ -512,6 +516,8 @@ export class SettingsService {
     show_kanban?: boolean | string;
     show_attendance?: boolean | string;
     enable_google_login?: boolean | string;
+    enable_personal_chat?: boolean | string;
+    enable_voice_note?: boolean | string;
     google_oauth_client_id?: string;
     google_oauth_client_secret?: string;
     show_logo_in_signin_page?: boolean | string;
@@ -606,6 +612,12 @@ export class SettingsService {
     }
     if (input.enable_google_login !== undefined) {
       updates.push(['enable_google_login', toBit(input.enable_google_login)]);
+    }
+    if (input.enable_personal_chat !== undefined) {
+      updates.push(['enable_personal_chat', toBit(input.enable_personal_chat)]);
+    }
+    if (input.enable_voice_note !== undefined) {
+      updates.push(['enable_voice_note', toBit(input.enable_voice_note)]);
     }
     if (input.google_oauth_client_id !== undefined) {
       updates.push(['google_oauth_client_id', String(input.google_oauth_client_id).trim()]);
