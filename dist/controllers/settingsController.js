@@ -1,12 +1,21 @@
 import { settingsService } from '../services/settingsService.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 function withAbsoluteMediaUrls(req, settings) {
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const host = req.get('host') || '';
+    const isLocalHost = /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/i.test(host);
+    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+        .split(',')[0]
+        .trim();
+    const proto = isLocalHost ? rawProto : 'https';
+    const baseUrl = `${proto}://${host}`;
     const toFull = (url) => {
         if (!url)
             return null;
         if (url.startsWith('/'))
             return `${baseUrl}${url}`;
+        if (!isLocalHost && url.startsWith(`http://${host}/`)) {
+            return url.replace(/^http:\/\//i, 'https://');
+        }
         return url;
     };
     return {
