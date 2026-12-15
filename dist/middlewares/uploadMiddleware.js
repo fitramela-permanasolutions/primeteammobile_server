@@ -40,9 +40,10 @@ const storage = multer.diskStorage({
                 req.query.project_id;
             const isSystemUpload = req.originalUrl?.includes('/settings/upload-logo') ||
                 req.originalUrl?.includes('/settings/upload-background');
-            // In PAAS (CodeIgniter 4), ALL project_comments & task_comments attachments live in files/timeline_files/
+            // In PAAS (CodeIgniter 4), ALL project_comments, task_comments & personal messages attachments live in files/timeline_files/
             const isCommentUpload = (req.originalUrl?.includes('/tasks/') && req.originalUrl?.includes('/comments')) ||
-                (req.originalUrl?.includes('/projects/') && req.originalUrl?.includes('/comments'));
+                (req.originalUrl?.includes('/projects/') && req.originalUrl?.includes('/comments')) ||
+                req.originalUrl?.includes('/messages');
             let subSegments = ['general', 'global_files', 'all'];
             if (isSystemUpload) {
                 subSegments = ['system'];

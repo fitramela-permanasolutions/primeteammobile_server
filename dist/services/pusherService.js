@@ -110,6 +110,15 @@ class PusherService {
         const channels = uniqueIds.map((uid) => `user_${uid}_channel`);
         return this.trigger(channels, 'rise-pusher-event', payload);
     }
+    /**
+     * Triggers the exact Pusher channel & event used by PAAS (CodeIgniter 4)
+     * `send_message_via_pusher()` for 1-on-1 direct chat synchronization.
+     */
+    async triggerDirectMessage(toUserId, threadId, messagePayload) {
+        if (!toUserId || !threadId)
+            return false;
+        return this.trigger(`user_${toUserId}_message_id_${threadId}_channel`, 'rise-chat-event', { message: messagePayload });
+    }
     async triggerProjectChat(projectId, message) {
         return this.trigger(`project_${projectId}_chat`, 'new-message', message);
     }

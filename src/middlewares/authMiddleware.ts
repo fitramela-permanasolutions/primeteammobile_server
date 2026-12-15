@@ -7,6 +7,21 @@ import { RowDataPacket } from 'mysql2';
 import { isAdminOrSuperAdmin, resolveUserRoleTitle } from '../utils/rbac.js';
 import { authService } from '../services/authService.js';
 
+// In-memory throttle map to update permana_users.last_online at most once per 60s per user
+// so Mobile users appear Online in real time on both Mobile and Web PAAS (5-minute window).
+const lastOnlineTouchMap = new Map<number, number>();
+const ONLINE_HEARTBEAT_INTERVAL_MS = 60 * 1000;
+
+function touchUserLastOnline(userId: number): void {
+  const now = Date.now();
+  const prev = lastOnlineTouchMap.get(userId) || 0;
+  if (now - prev < ONLINE_HEARTBEAT_INTERVAL_MS) return;
+  lastOnlineTouchMap.set(userId, now);
+  pool
+    .query(`UPDATE ${table('users')} SET last_online = UTC_TIMESTAMP() WHERE id = ?`, [userId])
+    .catch(() => {});
+}
+
 export async function authMiddleware(
   req: AuthenticatedRequest,
   res: Response,
@@ -84,6 +99,8 @@ export async function authMiddleware(
       last_name: row.last_name,
       sid: payload.sid,
     };
+
+    touchUserLastOnline(row.id);
 
     next();
   } catch (error: any) {

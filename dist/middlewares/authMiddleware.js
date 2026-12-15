@@ -3,6 +3,20 @@ import { pool, table } from '../config/database.js';
 import { sendError } from '../utils/response.js';
 import { isAdminOrSuperAdmin, resolveUserRoleTitle } from '../utils/rbac.js';
 import { authService } from '../services/authService.js';
+// In-memory throttle map to update permana_users.last_online at most once per 60s per user
+// so Mobile users appear Online in real time on both Mobile and Web PAAS (5-minute window).
+const lastOnlineTouchMap = new Map();
+const ONLINE_HEARTBEAT_INTERVAL_MS = 60 * 1000;
+function touchUserLastOnline(userId) {
+    const now = Date.now();
+    const prev = lastOnlineTouchMap.get(userId) || 0;
+    if (now - prev < ONLINE_HEARTBEAT_INTERVAL_MS)
+        return;
+    lastOnlineTouchMap.set(userId, now);
+    pool
+        .query(`UPDATE ${table('users')} SET last_online = UTC_TIMESTAMP() WHERE id = ?`, [userId])
+        .catch(() => { });
+}
 export async function authMiddleware(req, res, next) {
     try {
         const authHeader = req.headers.authorization;
@@ -63,6 +77,7 @@ export async function authMiddleware(req, res, next) {
             last_name: row.last_name,
             sid: payload.sid,
         };
+        touchUserLastOnline(row.id);
         next();
     }
     catch (error) {
