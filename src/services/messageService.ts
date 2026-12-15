@@ -455,7 +455,7 @@ export class MessageService {
     let serializedFiles = 'a:0:{}';
     if (file) {
       try {
-        fs.chmodSync(file.path, 0o664);
+        fs.chmodSync(file.path, 0o666);
       } catch {
         // ignore chmod error
       }

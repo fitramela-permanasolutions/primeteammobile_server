@@ -6,10 +6,10 @@ import { sendError } from '../utils/response.js';
 function ensureDirWithPermissions(baseDir, subSegments) {
     let current = baseDir;
     if (!fs.existsSync(current)) {
-        fs.mkdirSync(current, { recursive: true, mode: 0o775 });
+        fs.mkdirSync(current, { recursive: true, mode: 0o777 });
     }
     try {
-        fs.chmodSync(current, 0o775);
+        fs.chmodSync(current, 0o777);
     }
     catch {
         // ignore chmod error
@@ -17,10 +17,10 @@ function ensureDirWithPermissions(baseDir, subSegments) {
     for (const seg of subSegments) {
         current = path.join(current, seg);
         if (!fs.existsSync(current)) {
-            fs.mkdirSync(current, { recursive: true, mode: 0o775 });
+            fs.mkdirSync(current, { recursive: true, mode: 0o777 });
         }
         try {
-            fs.chmodSync(current, 0o775);
+            fs.chmodSync(current, 0o777);
         }
         catch {
             // ignore chmod error
@@ -97,10 +97,10 @@ export async function validateUploadSize(req, res, next) {
             sendError(res, `Ukuran berkas melebihi batas maksimal ${maxMb} MB yang ditetapkan oleh Admin.`, 400);
             return;
         }
-        // Ensure uploaded file is world/group-readable (0664) so PAAS (Apache www-data) can always preview it
+        // Ensure uploaded file is readable & writable across shared Docker volume (Node + Alpine PHP)
         try {
             if (req.file.path && fs.existsSync(req.file.path)) {
-                fs.chmodSync(req.file.path, 0o664);
+                fs.chmodSync(req.file.path, 0o666);
             }
         }
         catch {

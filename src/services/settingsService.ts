@@ -102,6 +102,7 @@ export class SettingsService {
       'enable_google_login',
       'enable_personal_chat',
       'enable_voice_note',
+      'enable_biometric_login',
       'google_oauth_client_id',
       'google_drive_client_id',
     ];
@@ -222,6 +223,7 @@ export class SettingsService {
       enable_google_login: map.enable_google_login !== '0',
       enable_personal_chat: map.enable_personal_chat === '1',
       enable_voice_note: map.enable_voice_note === '1',
+      enable_biometric_login: map.enable_biometric_login === '1',
       google_oauth_client_id: (
         map.google_oauth_client_id ||
         process.env.GOOGLE_CLIENT_ID ||
@@ -518,6 +520,7 @@ export class SettingsService {
     enable_google_login?: boolean | string;
     enable_personal_chat?: boolean | string;
     enable_voice_note?: boolean | string;
+    enable_biometric_login?: boolean | string;
     google_oauth_client_id?: string;
     google_oauth_client_secret?: string;
     show_logo_in_signin_page?: boolean | string;
@@ -618,6 +621,9 @@ export class SettingsService {
     }
     if (input.enable_voice_note !== undefined) {
       updates.push(['enable_voice_note', toBit(input.enable_voice_note)]);
+    }
+    if (input.enable_biometric_login !== undefined) {
+      updates.push(['enable_biometric_login', toBit(input.enable_biometric_login)]);
     }
     if (input.google_oauth_client_id !== undefined) {
       updates.push(['google_oauth_client_id', String(input.google_oauth_client_id).trim()]);
