@@ -211,7 +211,12 @@ export class SettingsService {
       cloudflare_turnstile_site_key: (map.cloudflare_turnstile_site_key || '').trim(),
       allow_rooted_device: map.allow_rooted_device !== '0',
       mobile_session_timeout_hours: sessionTimeoutHours,
-      project_terminology: map.project_terminology === 'department' ? 'department' : 'project',
+      project_terminology:
+        map.project_terminology === 'department'
+          ? 'department'
+          : map.project_terminology === 'bidang'
+          ? 'bidang'
+          : 'project',
       enable_push_notification: map.enable_push_notification === '1',
       enable_chat_via_pusher: map.enable_chat_via_pusher !== '0',
       pusher_key: (map.pusher_key || '').trim(),
@@ -579,7 +584,12 @@ export class SettingsService {
       updates.push(['mobile_session_timeout_hours', String(hours)]);
     }
     if (input.project_terminology !== undefined) {
-      const mode = input.project_terminology === 'department' ? 'department' : 'project';
+      const mode =
+        input.project_terminology === 'department'
+          ? 'department'
+          : input.project_terminology === 'bidang'
+          ? 'bidang'
+          : 'project';
       updates.push(['project_terminology', mode]);
     }
     if (input.enable_push_notification !== undefined) {
