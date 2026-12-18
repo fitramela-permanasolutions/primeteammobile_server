@@ -3,6 +3,14 @@ import { RowDataPacket, ResultSetHeader } from 'mysql2';
 import { resolveCiFile, stripHtml, toIsoUtc } from '../utils/ciHelpers.js';
 import { pusherService } from './pusherService.js';
 import { googleDriveService, GoogleDriveUploadResult } from './googleDriveService.js';
+import { iddAdminService } from './iddAdminService.js';
+import {
+  isAdminOrSuperAdmin,
+  isPimpinanRole,
+  isClientRole,
+  isKabidRole,
+  RoleCheckTarget,
+} from '../utils/rbac.js';
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -90,18 +98,20 @@ export class ProjectService {
 
   async assertProjectAccess(projectId: number, userId: number, isAdmin: boolean): Promise<void> {
     if (isAdmin) return;
+    await iddAdminService.ensureIddSchema().catch(() => {});
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT 1 AS has_access FROM ${table('projects')} p
        WHERE p.id = ? AND p.deleted = 0 AND (
          p.id IN (SELECT pm.project_id FROM ${table('project_members')} pm WHERE pm.user_id = ? AND pm.deleted = 0)
          OR p.created_by = ?
+         OR p.id IN (SELECT kv.target_project_id FROM ${table('kabag_visibility')} kv WHERE kv.viewer_user_id = ?)
          OR (
            p.client_id > 0 AND p.client_id = (
              SELECT cu.client_id FROM ${table('users')} cu WHERE cu.id = ? AND cu.deleted = 0 LIMIT 1
            )
          )
        ) LIMIT 1`,
-      [projectId, userId, userId, userId]
+      [projectId, userId, userId, userId, userId]
     );
     if (rows.length === 0) {
       throw new Error('Akses ditolak: Anda bukan anggota project ini.');
@@ -116,20 +126,87 @@ export class ProjectService {
     );
     return rows.map((r) => Number(r.user_id)).filter((id) => id > 0);
   }
+  async canEditProject(
+    projectId: number,
+    user: RoleCheckTarget & { id: number; client_id?: number }
+  ): Promise<boolean> {
+    if (!projectId || projectId <= 0) return true;
+    if (isAdminOrSuperAdmin(user)) return true;
+    if (isPimpinanRole(user) || isClientRole(user)) return false;
+
+    await iddAdminService.ensureIddSchema().catch(() => {});
+    const isKabid = isKabidRole(user);
+
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT 1 AS ok FROM ${table('projects')} p
+       LEFT JOIN ${table('clients')} c ON c.id = p.client_id
+       WHERE p.id = ? AND p.deleted = 0 AND (
+         p.created_by = ?
+         OR EXISTS (
+           SELECT 1 FROM ${table('project_members')} pm
+           WHERE pm.project_id = p.id AND pm.user_id = ? AND pm.deleted = 0
+         )
+         OR EXISTS (
+           SELECT 1 FROM ${table('tasks')} t
+           WHERE t.project_id = p.id AND t.deleted = 0
+             AND (t.assigned_to = ? OR FIND_IN_SET(?, REPLACE(COALESCE(t.collaborators, ''), ' ', '')) > 0)
+         )
+         OR EXISTS (
+           SELECT 1 FROM ${table('kabag_visibility')} kv
+           WHERE kv.target_project_id = p.id AND kv.viewer_user_id = ? AND kv.can_edit = 1
+         )
+         OR (
+           ? = 1 AND c.id IS NOT NULL AND (
+             c.owner_id = ?
+             OR FIND_IN_SET(?, REPLACE(COALESCE(c.managers, ''), ' ', '')) > 0
+           )
+         )
+       ) LIMIT 1`,
+      [
+        projectId,
+        user.id,
+        user.id,
+        user.id,
+        String(user.id),
+        user.id,
+        isKabid ? 1 : 0,
+        user.id,
+        String(user.id),
+      ]
+    );
+    return rows.length > 0;
+  }
+
+  async assertCanEditProject(
+    projectId: number,
+    user: RoleCheckTarget & { id: number; client_id?: number }
+  ): Promise<void> {
+    const allowed = await this.canEditProject(projectId, user);
+    if (!allowed) {
+      throw Object.assign(
+        new Error('Akses ditolak: Anda hanya memiliki akses lihat (View-Only) pada Bagian/Project ini.'),
+        { statusCode: 403 }
+      );
+    }
+  }
+
   async getProjects(
     userId: number,
     isAdmin: boolean,
     status?: string,
-    onlyMyProjects = true
+    onlyMyProjects = true,
+    userObj?: RoleCheckTarget & { id: number; client_id?: number }
   ) {
+    await iddAdminService.ensureIddSchema().catch(() => {});
     let whereClause = `WHERE p.deleted = 0`;
     const params: any[] = [];
 
-    // Filter projects related to the logged-in user (via project_members.user_id, created_by, task assignee/collaborator, or client_id)
+    // Filter projects related to the logged-in user (via project_members.user_id, created_by, task assignee/collaborator, kabag_visibility, or client_id)
     if (onlyMyProjects || !isAdmin) {
       whereClause += ` AND (
         p.id IN (SELECT pm.project_id FROM ${table('project_members')} pm WHERE pm.user_id = ? AND pm.deleted = 0)
         OR p.created_by = ?
+        OR p.id IN (SELECT kv.target_project_id FROM ${table('kabag_visibility')} kv WHERE kv.viewer_user_id = ?)
         OR p.id IN (
           SELECT st.project_id FROM ${table('tasks')} st
           WHERE st.deleted = 0 AND (st.assigned_to = ? OR FIND_IN_SET(?, REPLACE(st.collaborators, ' ', '')))
@@ -140,7 +217,7 @@ export class ProjectService {
           )
         )
       )`;
-      params.push(userId, userId, userId, String(userId), userId);
+      params.push(userId, userId, userId, userId, String(userId), userId);
     }
 
     if (status && ['open', 'completed', 'hold', 'canceled'].includes(status)) {
@@ -155,27 +232,62 @@ export class ProjectService {
       }
     }
 
+    const selectAssignedParams = [
+      userId,
+      userId,
+      userId,
+      String(userId),
+      userId,
+      String(userId),
+      userId,
+    ];
+
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT p.id, p.title, p.description, p.project_type, p.start_date, p.deadline,
               p.client_id, p.created_date, p.created_by, p.status, p.status_id,
               p.price, p.labels, c.company_name AS client_name,
               ps.title AS status_title, ps.key_name AS status_key,
               COUNT(DISTINCT t.id) AS total_tasks,
-              COUNT(DISTINCT CASE WHEN t.status = 'done' OR t.status_id IN (3, 4) THEN t.id END) AS completed_tasks
+              COUNT(DISTINCT CASE WHEN t.status = 'done' OR t.status_id IN (3, 4) THEN t.id END) AS completed_tasks,
+              ROUND(AVG(COALESCE(t.progress_percent, CASE WHEN t.status = 'done' OR t.status_id IN (3, 4) THEN 100 WHEN t.status = 'in_progress' OR t.status_id = 2 THEN 50 ELSE 0 END))) AS avg_progress,
+              (
+                p.created_by = ?
+                OR EXISTS (SELECT 1 FROM ${table('project_members')} pm2 WHERE pm2.project_id = p.id AND pm2.user_id = ? AND pm2.deleted = 0)
+                OR EXISTS (SELECT 1 FROM ${table('tasks')} t2 WHERE t2.project_id = p.id AND t2.deleted = 0 AND (t2.assigned_to = ? OR FIND_IN_SET(?, REPLACE(COALESCE(t2.collaborators, ''), ' ', '')) > 0))
+                OR (c.id IS NOT NULL AND (c.owner_id = ? OR FIND_IN_SET(?, REPLACE(COALESCE(c.managers, ''), ' ', '')) > 0))
+              ) AS is_assigned,
+              EXISTS (SELECT 1 FROM ${table('kabag_visibility')} kv2 WHERE kv2.target_project_id = p.id AND kv2.viewer_user_id = ? AND kv2.can_edit = 1) AS has_vis_edit
        FROM ${table('projects')} p
        LEFT JOIN ${table('clients')} c ON c.id = p.client_id
        LEFT JOIN ${table('project_status')} ps ON ps.id = p.status_id
        LEFT JOIN ${table('tasks')} t ON t.project_id = p.id AND t.deleted = 0
        ${whereClause}
        GROUP BY p.id
-       ORDER BY p.id DESC`,
-      params
+       ORDER BY is_assigned DESC, p.id DESC`,
+      [...selectAssignedParams, ...params]
     );
+
+    const isTrueAdmin = userObj ? isAdminOrSuperAdmin(userObj) : isAdmin;
+    const isPimpinan = userObj ? isPimpinanRole(userObj) : false;
+    const isClient = userObj ? isClientRole(userObj) : false;
 
     return rows.map((p) => {
       const totalTasks = Number(p.total_tasks) || 0;
       const completedTasks = Number(p.completed_tasks) || 0;
-      const progress = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+      const progress =
+        totalTasks > 0
+          ? p.avg_progress !== null && p.avg_progress !== undefined
+            ? Number(p.avg_progress)
+            : Math.round((completedTasks / totalTasks) * 100)
+          : 0;
+
+      const isAssigned = Boolean(Number(p.is_assigned));
+      const hasVisEdit = Boolean(Number(p.has_vis_edit));
+      const canEdit = isTrueAdmin
+        ? true
+        : isPimpinan || isClient
+        ? false
+        : isAssigned || hasVisEdit;
 
       const resolvedStatus =
         p.status_id === 2
@@ -197,22 +309,32 @@ export class ProjectService {
         status_id: p.status_id,
         status_title: p.status_title || resolvedStatus,
         price: p.price,
+        client_id: Number(p.client_id || 0),
         client_name: p.client_name || 'Internal',
         total_tasks: totalTasks,
         completed_tasks: completedTasks,
         progress,
+        is_assigned: isAssigned,
+        can_edit: canEdit,
       };
     });
   }
 
-  async getProjectById(projectId: number, userId: number, isAdmin: boolean) {
+  async getProjectById(
+    projectId: number,
+    userId: number,
+    isAdmin: boolean,
+    userObj?: RoleCheckTarget & { id: number; client_id?: number }
+  ) {
+    await iddAdminService.ensureIddSchema().catch(() => {});
     const [projectRows] = await pool.query<RowDataPacket[]>(
       `SELECT p.id, p.title, p.description, p.project_type, p.start_date, p.deadline,
               p.client_id, p.created_date, p.created_by, p.status, p.status_id,
               p.price, c.company_name AS client_name,
               ps.title AS status_title,
               COUNT(DISTINCT t.id) AS total_tasks,
-              COUNT(DISTINCT CASE WHEN t.status = 'done' OR t.status_id IN (3, 4) THEN t.id END) AS completed_tasks
+              COUNT(DISTINCT CASE WHEN t.status = 'done' OR t.status_id IN (3, 4) THEN t.id END) AS completed_tasks,
+              ROUND(AVG(COALESCE(t.progress_percent, CASE WHEN t.status = 'done' OR t.status_id IN (3, 4) THEN 100 WHEN t.status = 'in_progress' OR t.status_id = 2 THEN 50 ELSE 0 END))) AS avg_progress
        FROM ${table('projects')} p
        LEFT JOIN ${table('clients')} c ON c.id = p.client_id
        LEFT JOIN ${table('project_status')} ps ON ps.id = p.status_id
@@ -241,10 +363,14 @@ export class ProjectService {
               AND (t.assigned_to = ? OR FIND_IN_SET(?, REPLACE(t.collaborators, ' ', '')))
           )
           OR EXISTS (
+            SELECT 1 FROM ${table('kabag_visibility')} kv
+            WHERE kv.target_project_id = ? AND kv.viewer_user_id = ?
+          )
+          OR EXISTS (
             SELECT 1 FROM ${table('users')} u
             WHERE u.id = ? AND u.deleted = 0 AND u.client_id > 0 AND u.client_id = ?
           )`,
-        [projectId, userId, projectId, userId, String(userId), userId, project.client_id || 0]
+        [projectId, userId, projectId, userId, String(userId), projectId, userId, userId, project.client_id || 0]
       );
       if (accessCheck.length === 0 && project.created_by !== userId) {
         throw new Error('Anda tidak memiliki akses ke project ini');
@@ -306,7 +432,16 @@ export class ProjectService {
 
     const totalTasks = Number(project.total_tasks) || 0;
     const completedTasks = Number(project.completed_tasks) || 0;
-    const progress = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+    const progress =
+      totalTasks > 0
+        ? project.avg_progress !== null && project.avg_progress !== undefined
+          ? Number(project.avg_progress)
+          : Math.round((completedTasks / totalTasks) * 100)
+        : 0;
+
+    const canEdit = userObj
+      ? await this.canEditProject(projectId, userObj)
+      : isAdmin;
 
     const resolvedStatus =
       project.status_id === 2
@@ -334,10 +469,12 @@ export class ProjectService {
       status_id: project.status_id,
       status_title: project.status_title || resolvedStatus,
       price: project.price,
+      client_id: Number(project.client_id || 0),
       client_name: project.client_name || 'Internal',
       total_tasks: totalTasks,
       completed_tasks: completedTasks,
       progress,
+      can_edit: canEdit,
       members: members.map((m) => {
         const avatarResolved = resolveCiFile(m.image, 'profile_images');
         return {

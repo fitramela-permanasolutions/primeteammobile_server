@@ -10,6 +10,7 @@ import { debugMiddleware } from './middlewares/debugMiddleware.js';
 import { cloudflareMiddleware } from './middlewares/cloudflareMiddleware.js';
 import { settingsService } from './services/settingsService.js';
 import { fileService } from './services/fileService.js';
+import { ensureIddSchema } from './services/iddAdminService.js';
 
 dotenv.config();
 
@@ -102,6 +103,8 @@ app.listen(port, () => {
   }
   // Sync legacy general files if any exist directly in files/general to files/general/global_files/all
   fileService.syncLegacyGeneralFiles().catch(() => {});
+  // Auto-migrate & idempotent auto-seed for IDD tables, columns, roles, KPI cards & indicators
+  ensureIddSchema().catch(() => {});
 });
 
 export default app;

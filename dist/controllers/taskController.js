@@ -1,4 +1,5 @@
 import { taskService } from '../services/taskService.js';
+import { projectService } from '../services/projectService.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { canWriteInProject, canManageChecklistItem } from '../utils/rbac.js';
 export class TaskController {
@@ -79,6 +80,10 @@ export class TaskController {
             if (isNaN(taskId) || !statusId) {
                 sendError(res, 'Task ID and statusId are required', 400);
                 return;
+            }
+            const existing = await taskService.getTaskById(taskId, req.user.id, Boolean(req.user.is_admin));
+            if (existing?.project_id) {
+                await projectService.assertCanEditProject(Number(existing.project_id), req.user);
             }
             const updated = await taskService.updateTaskStatus(taskId, parseInt(statusId, 10), req.user.id);
             sendSuccess(res, updated, 'Task status updated');

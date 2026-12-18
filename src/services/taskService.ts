@@ -3,6 +3,7 @@ import { RowDataPacket, ResultSetHeader } from 'mysql2';
 import { resolveCiFile, stripHtml, toIsoUtc } from '../utils/ciHelpers.js';
 import { pusherService } from './pusherService.js';
 import { googleDriveService, GoogleDriveUploadResult } from './googleDriveService.js';
+import { iddAdminService } from './iddAdminService.js';
 
 function buildTaskCommentPhpFiles(
   file: Express.Multer.File,
@@ -94,6 +95,7 @@ export class TaskService {
   }
 
   async getTasks(userId: number, isAdmin: boolean, filters: TaskFilterOptions) {
+    await iddAdminService.ensureIddSchema().catch(() => {});
     let whereClause = `WHERE t.deleted = 0 AND (t.project_id = 0 OR p.deleted = 0)`;
     const params: any[] = [];
 
@@ -137,7 +139,7 @@ export class TaskService {
 
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT t.id, t.title, t.description, t.project_id, t.milestone_id,
-              t.assigned_to, t.deadline, t.labels, t.points, t.status,
+              t.assigned_to, t.deadline, t.labels, t.points, t.progress_percent, t.status,
               t.status_id, t.priority_id, t.start_date, t.collaborators,
               t.parent_task_id, t.created_date, t.status_changed_at, t.created_by,
               p.title AS project_title,
@@ -183,6 +185,16 @@ export class TaskService {
         deadline: r.deadline && !String(r.deadline).startsWith('0000') ? r.deadline : null,
         start_date: r.start_date && !String(r.start_date).startsWith('0000') ? r.start_date : null,
         points: r.points,
+        progress_percent:
+          r.progress_percent !== null && r.progress_percent !== undefined
+            ? Number(r.progress_percent)
+            : r.status === 'done' || r.status_id === 3 || r.status_id === 4
+            ? 100
+            : Number(r.checklist_total || 0) > 0
+            ? Math.round((Number(r.checklist_completed || 0) / Number(r.checklist_total || 1)) * 100)
+            : r.status === 'in_progress' || r.status_id === 2
+            ? 50
+            : 0,
         status: r.status,
         status_id: r.status_id,
         status_title: r.status_title || r.status,
@@ -201,9 +213,10 @@ export class TaskService {
   }
 
   async getTaskById(taskId: number, userId: number, isAdmin: boolean) {
+    await iddAdminService.ensureIddSchema().catch(() => {});
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT t.id, t.title, t.description, t.project_id, t.milestone_id,
-              t.assigned_to, t.deadline, t.labels, t.points, t.status,
+              t.assigned_to, t.deadline, t.labels, t.points, t.progress_percent, t.status,
               t.status_id, t.priority_id, t.start_date, t.collaborators,
               t.created_date, t.status_changed_at, t.created_by,
               p.title AS project_title,
@@ -292,6 +305,16 @@ export class TaskService {
       deadline: r.deadline && !String(r.deadline).startsWith('0000') ? r.deadline : null,
       start_date: r.start_date && !String(r.start_date).startsWith('0000') ? r.start_date : null,
       points: r.points,
+      progress_percent:
+        r.progress_percent !== null && r.progress_percent !== undefined
+          ? Number(r.progress_percent)
+          : r.status === 'done' || r.status_id === 3 || r.status_id === 4
+          ? 100
+          : mappedChecklists.length > 0
+          ? Math.round((mappedChecklists.filter((c) => c.is_checked).length / mappedChecklists.length) * 100)
+          : r.status === 'in_progress' || r.status_id === 2
+          ? 50
+          : 0,
       status: r.status,
       status_id: r.status_id,
       status_title: r.status_title || r.status,
